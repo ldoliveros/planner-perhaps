@@ -27,6 +27,7 @@ import { CopyEditor } from "@/components/publication/copy-editor";
 import { ReviewRequestDialog } from "@/components/publication/review-request-dialog";
 import { ApprovalRecord, ClientApproveButton } from "@/components/publication/approval-section";
 import { renderPublicationPreview, isPreviewSupported } from "@/components/publication/previews/registry";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { PlatformIcon } from "@/components/icons/brand-icons";
 import { accountLabel, accountSecondaryName } from "@/lib/account-label";
@@ -1218,6 +1219,7 @@ export function PublicationView({
                     ))}
                   </SelectContent>
                 </Select>
+                {publication && <OverdueSchedule variant="notice" canEdit statusKey={getStatus(statusId)?.key} date={publicationDate} time={publicationTime} />}
                 {publication && isSavedApproved && <ApprovalRecord publicationId={publication.id} refreshKey={state.savedAt ?? 0} />}
                 {/* Client User editor: conserva su aprobación de cliente (registro con versión) cuando lo guardado está En revisión. */}
                 {clientEditor && publication && canClientApprove(getStatus(original.statusId)?.key) && !isDirty && (
@@ -1690,6 +1692,8 @@ function PublicationReadOnlyDetails({
         {status && <StatusPill status={status} size="md" />}
         {campaign && <Badge variant="outline">{campaign.name}</Badge>}
       </div>
+
+      <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} variant="notice" />
 
       {/* v1.6 — el cliente aprueba solo desde En revisión; una vez Aprobada, se muestra quién y cuándo. */}
       {canClientApprove(status?.key) && (

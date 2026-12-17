@@ -18,6 +18,7 @@
 //        Edge Function daily-agenda en QA (ref fijo): desplegar, listar, nombres de secretos, cron/daily_agenda_log
 //   node supabase/qa/v1.6/qa-db.mjs agenda-disable-sends --confirm <ref QA>  quita RESEND_API_KEY de QA (sin envíos)
 //   node supabase/qa/v1.6/qa-db.mjs revert-notification-rules --confirm <ref QA>  rollback real de 20261126000004 (QA)
+//   node supabase/qa/v1.6/qa-db.mjs revert-scheduled-status --confirm <ref QA> [--in-use]  rollback real de 20261214000001 (QA)
 //   node supabase/qa/v1.6/qa-db.mjs select --file <consulta.sql>          un SELECT/WITH de solo lectura (inspección)
 //   node supabase/qa/v1.6/qa-db.mjs flag-status | notifications-recent      consultas fijas de solo lectura
 //   node supabase/qa/v1.6/qa-db.mjs realtime-subscriptions | realtime-filter-check  Realtime: suscripciones vivas por rol
@@ -661,10 +662,18 @@ switch (command) {
       "comments-status": "security_checks_comments_status.sql",
       "client-editors": "security_checks_client_editors.sql",
       "notification-rules": "security_checks_notification_rules.sql",
+      "scheduled-rollback": "security_checks_scheduled_rollback.sql",
     };
     const suite = arg("--suite");
     if (!suites[suite]) fail(`security-checks exige --suite ${Object.keys(suites).join(" | ")}.`);
-    const checks = readFileSync(join(repoRoot, "supabase", "qa", "v1.6", suites[suite]), "utf8");
+    // scheduled-rollback prueba los scripts REALES de reversión (sin su begin/commit: van dentro de esta transacción).
+    const rollbackBody = (name) =>
+      readFileSync(join(repoRoot, "supabase", "rollback", "scheduled-status", name), "utf8")
+        .replace(/^begin;\s*$/m, "")
+        .replace(/^commit;\s*$/m, "");
+    const checks = readFileSync(join(repoRoot, "supabase", "qa", "v1.6", suites[suite]), "utf8")
+      .replace("@@ROLLBACK@@", () => rollbackBody("rollback.sql"))
+      .replace("@@ROLLBACK_IN_USE@@", () => rollbackBody("rollback_in_use.sql"));
     const body = checks
       .replace(/^begin;\s*$/m, "-- (begin del archivo omitido: transacción del DO)")
       .replace(/^rollback;\s*$/m, "-- (rollback del archivo omitido: lo hace la excepción centinela)");
@@ -777,11 +786,16 @@ switch (command) {
     }
     break;
   }
+  case "revert-scheduled-status":
   case "revert-notification-rules": {
-    // Ensayo REAL en QA de supabase/rollback/notification-rules/rollback.sql (archivo fijo, transaccional) y baja de
-    // 20261126000004 del historial (migration repair --status reverted), para volver a aplicarla con `push`.
-    if (arg("--confirm") !== QA_PROJECT_REF) fail(`revert-notification-rules exige --confirm ${QA_PROJECT_REF}.`);
-    const rollbackFile = join(workdir, "supabase", "rollback", "notification-rules", "rollback.sql");
+    // Ensayo REAL en QA de un rollback fijo y transaccional (notification-rules: 20261126000004; scheduled-status:
+    // 20261214000001, con --in-use para la variante que convierte las publicaciones Programadas) y baja de esa migración
+    // del historial (migration repair --status reverted), para volver a aplicarla con `push`.
+    if (arg("--confirm") !== QA_PROJECT_REF) fail(`${command} exige --confirm ${QA_PROJECT_REF}.`);
+    const isScheduled = command === "revert-scheduled-status";
+    const rollbackName = isScheduled ? "scheduled-status" : "notification-rules";
+    const rollbackVersion = isScheduled ? "20261214000001" : "20261126000004";
+    const rollbackFile = join(workdir, "supabase", "rollback", rollbackName, isScheduled && process.argv.includes("--in-use") ? "rollback_in_use.sql" : "rollback.sql");
     if (!existsSync(rollbackFile)) fail(`no existe ${rollbackFile}.`);
     // `db query` admite UNA sentencia: el archivo (sin su begin/commit) va dentro de un DO atómico.
     const rbBody = readFileSync(rollbackFile, "utf8")
@@ -791,7 +805,7 @@ switch (command) {
     const rbDir = mkdtempSync(join(tmpdir(), "qa-revert-"));
     const rbFile = join(rbDir, "revert.sql");
     writeFileSync(rbFile, `do $rbdo$\nbegin\n  execute $rb$${rbBody}$rb$;\nend\n$rbdo$;\n`, "utf8");
-    console.log(`\n→ rollback notification-rules (atómico): supabase db query --file <temporal> --db-url ${redact(url)}\n`);
+    console.log(`\n→ rollback ${rollbackName} (atómico): supabase db query --file <temporal> --db-url ${redact(url)}\n`);
     const run = spawnSync(process.execPath, [cliEntry(), "db", "query", "--file", rbFile, "--db-url", url, "--workdir", workdir], {
       encoding: "utf8",
       shell: false,
@@ -805,7 +819,7 @@ switch (command) {
       process.exitCode = run.status ?? 1;
       break;
     }
-    runCli(["migration", "repair", "20261126000004", "--status", "reverted", "--db-url", url], workdir);
+    runCli(["migration", "repair", rollbackVersion, "--status", "reverted", "--db-url", url], workdir);
     break;
   }
   case "select": {

@@ -73,6 +73,7 @@ for (const r of result.recipients) {
       role: r.role,
       result: r.result,
       totalCount: r.totalCount,
+      scheduledCount: r.scheduledCount,
       unreadNotifications: r.unreadNotifications,
       independentUnreadForRecipient: independentCount,
       unreadOfOtherRecipients: othersCount,

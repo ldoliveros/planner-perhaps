@@ -9,13 +9,14 @@ import { PublicationQuickActions } from "@/components/calendar/publication-quick
 import { useStatusChangeFlow } from "@/components/calendar/use-status-change-flow";
 import { PlatformIcon } from "@/components/icons/brand-icons";
 import { ClientBadge } from "@/components/shared/client-badge";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { useLookups } from "@/components/providers/lookups-provider";
 import { formatTime } from "@/lib/date-utils";
 import type { Publication, Status } from "@/types";
 
 /** Columnas del Tablero, en este orden y siempre visibles (los estados reales del proyecto). */
-const BOARD_STATUS_KEYS = ["draft", "in_review", "approved", "published", "discarded"] as const;
+const BOARD_STATUS_KEYS = ["draft", "in_review", "approved", "scheduled", "published", "discarded"] as const;
 
 /** Píxeles de movimiento antes de que un press se considere drag (por debajo sigue siendo un click → abre). */
 const DRAG_ACTIVATION_DISTANCE = 8;
@@ -42,8 +43,8 @@ interface BoardViewProps {
 }
 
 /**
- * Tablero (v1.6): publicaciones del mes elegido agrupadas por estado editorial, en cinco columnas fijas (Borrador,
- * En revisión, Aprobado, Publicado, Descartado). Clic → la Vista de Publicación de siempre.
+ * Tablero (v1.6): publicaciones del mes elegido agrupadas por estado editorial, en seis columnas fijas (Borrador,
+ * En revisión, Aprobado, Programado, Publicado, Descartado). Clic → la Vista de Publicación de siempre.
  *
  * Mover entre columnas = cambiar el estado con el MISMO flujo que el menú `•••` (useStatusChangeFlow): "Enviar a
  * revisión", UPDATE condicional contra cambios concurrentes y la RLS de siempre. Solo staff
@@ -143,7 +144,7 @@ export function BoardView({
   const activeSourceStatus = activePublication ? statusOf(activePublication) : null;
 
   const board = (
-    // Cinco columnas en una fila; con poco ancho, scroll horizontal (columnas de al menos 240 px, nunca angostas).
+    // Seis columnas en una fila; con poco ancho, scroll horizontal (columnas de al menos 240 px, nunca angostas).
     <div className="flex-1 overflow-x-auto overscroll-x-contain pb-2">
       <div className="grid min-w-max auto-cols-[minmax(240px,1fr)] grid-flow-col gap-3 md:min-w-0">
         {columns.map((status) => (
@@ -306,7 +307,7 @@ function BoardCard({
   /** Copia que sigue al puntero mientras se arrastra (sin acciones). */
   overlay?: boolean;
 }) {
-  const { getCalendar, getClient, getClientAccount, getContentType, getPlatform } = useLookups();
+  const { getCalendar, getClient, getClientAccount, getContentType, getPlatform, getStatus } = useLookups();
   const contentType = getContentType(publication.contentTypeId);
   const calendar = showCalendarLabel ? getCalendar(publication.calendarId) : undefined;
   const client = showClient ? getClient(publication.clientId) : undefined;
@@ -384,6 +385,7 @@ function BoardCard({
           </span>
           <span className="shrink-0 tabular-nums">{formatShortDate(publication.publicationDate, publication.publicationTime)}</span>
         </div>
+        <OverdueSchedule statusKey={getStatus(publication.statusId)?.key} date={publication.publicationDate} time={publication.publicationTime} className="w-fit" />
       </div>
     </div>
   );

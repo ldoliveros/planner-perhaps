@@ -44,3 +44,8 @@ supabase/.branches
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Playwright (sesiones E2E, resultados y reportes locales)
+/e2e/.auth/
+/e2e/.results/
+/e2e/.report/

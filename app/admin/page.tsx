@@ -11,6 +11,7 @@ import {
   UPCOMING_WINDOW_DAYS,
   upcomingPublications,
 } from "@/lib/dashboard";
+import { isScheduledOverdue } from "@/lib/scheduled-overdue";
 import { fetchAllClientAccountsAdmin, fetchClients, fetchLookups, fetchPublicationsInRange } from "@/lib/supabase/queries";
 
 /**
@@ -49,7 +50,8 @@ async function DashboardContent({
   dateParam: string | null;
   monthParam: string | null;
 }) {
-  const today = todayIso();
+  const now = new Date();
+  const today = todayIso(now);
   const { view, date } = parseDashboardPeriod({ view: viewParam, date: dateParam, month: monthParam }, today);
   const { from, to } = periodRange(view, date);
 
@@ -125,10 +127,15 @@ async function DashboardContent({
       discarded,
       inReview: countByKey("in_review"),
       approved: countByKey("approved"),
+      scheduled: countByKey("scheduled"),
+      scheduledOverdue: inScope.filter((p) =>
+        isScheduledOverdue(statusById.get(p.statusId)?.key, p.publicationDate, p.publicationTime, now.getTime())
+      ).length,
       published: countByKey("published"),
       statusColors: {
         in_review: statusByKey.get("in_review")?.color ?? null,
         approved: statusByKey.get("approved")?.color ?? null,
+        scheduled: statusByKey.get("scheduled")?.color ?? null,
         published: statusByKey.get("published")?.color ?? null,
       },
       // Escritorio (v1.6): por defecto sin descartadas (porcentajes sobre las activas); con el checkbox "Mostrar

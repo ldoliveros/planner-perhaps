@@ -8,6 +8,7 @@ import { addDays, addMonths, addWeeks } from "date-fns";
 import {
   ArrowRight,
   BellOff,
+  CalendarCheck,
   CalendarDays,
   CheckCircle2,
   ChevronRight,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PeriodNav, SpaceSelector, type CalendarView, type SpaceOption } from "@/components/calendar/calendar-header";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { PlatformIcon } from "@/components/icons/brand-icons";
 import { NotificationItem } from "@/components/notifications/notification-item";
@@ -72,8 +74,11 @@ export interface DashboardData {
   discarded: number;
   inReview: number;
   approved: number;
+  scheduled: number;
+  /** Programadas del período cuya fecha y hora ya pasaron. */
+  scheduledOverdue: number;
   published: number;
-  statusColors: { in_review: string | null; approved: string | null; published: string | null };
+  statusColors: { in_review: string | null; approved: string | null; scheduled: string | null; published: string | null };
   /** Distribución sin descartadas (porcentajes sobre las activas). */
   distribution: StatusBucket[];
   /** Distribución con descartadas. */
@@ -200,7 +205,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         aria-busy={pending}
       >
         <div className="flex min-w-0 flex-col gap-5">
-          {/* Indicadores (2×2; una columna si no entra) */}
+          {/* Indicadores: el total a todo el ancho y los estados en 2×2 (una columna si no entra) */}
           <div className="grid auto-rows-fr grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4">
             {/* El enlace aplica el mismo criterio que el número: sin descartadas (todos los demás estados) o, con el
                 checkbox, todas (sin filtro de estado). */}
@@ -211,9 +216,19 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
               value={total}
               label="Publicaciones"
               hint={`Planificadas ${periodNoun}`}
+              className="min-[420px]:col-span-2"
             />
             <StatCard href={listHref("in_review")} icon={Clock} color={data.statusColors.in_review ?? NEUTRAL} value={data.inReview} label="En revisión" hint="Esperando respuesta" />
             <StatCard href={listHref("approved")} icon={CheckCircle2} color={data.statusColors.approved ?? NEUTRAL} value={data.approved} label="Aprobadas" hint="Listas para publicar" />
+            <StatCard
+              href={listHref("scheduled")}
+              icon={CalendarCheck}
+              color={data.statusColors.scheduled ?? NEUTRAL}
+              value={data.scheduled}
+              label="Programadas"
+              hint={data.scheduledOverdue > 0 ? `${data.scheduledOverdue} con fecha vencida` : "Con publicación programada"}
+              alert={data.scheduledOverdue > 0}
+            />
             <StatCard href={listHref("published")} icon={Send} color={data.statusColors.published ?? NEUTRAL} value={data.published} label="Publicadas" hint="Completadas" />
           </div>
 
@@ -301,6 +316,8 @@ function StatCard({
   value,
   label,
   hint,
+  alert = false,
+  className,
 }: {
   href: string;
   icon: LucideIcon;
@@ -308,6 +325,9 @@ function StatCard({
   value: number;
   label: string;
   hint: string;
+  /** Resalta la línea secundaria (p. ej. programadas con fecha vencida). */
+  alert?: boolean;
+  className?: string;
 }) {
   const content = (
     <>
@@ -320,7 +340,9 @@ function StatCard({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-xl leading-tight font-semibold text-foreground tabular-nums sm:text-2xl">{value}</span>
         <span className="truncate text-[13px] font-medium text-foreground sm:text-sm">{label}</span>
-        <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground sm:text-xs">{hint}</span>
+        <span className={cn("line-clamp-2 text-[11px] leading-snug sm:text-xs", alert ? "font-medium text-red-700" : "text-muted-foreground")}>
+          {hint}
+        </span>
       </span>
       {value > 0 && (
         <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 max-sm:hidden" />
@@ -329,7 +351,7 @@ function StatCard({
   );
   // En 0 no hay nada que ver: Publicaciones descartaría además un filtro de estado sin publicaciones que lo tengan.
   if (value === 0) {
-    return <div className={cn(CARD, "flex items-center gap-2.5 p-3 sm:gap-4 sm:p-4")}>{content}</div>;
+    return <div className={cn(CARD, "flex items-center gap-2.5 p-3 sm:gap-4 sm:p-4", className)}>{content}</div>;
   }
   return (
     <Link
@@ -337,7 +359,8 @@ function StatCard({
       aria-label={`${label}: ${value}. Ver en Publicaciones`}
       className={cn(
         CARD,
-        "group flex items-center gap-2.5 p-3 sm:gap-4 sm:p-4 transition-colors hover:border-border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+        "group flex items-center gap-2.5 p-3 sm:gap-4 sm:p-4 transition-colors hover:border-border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+        className
       )}
     >
       {content}
@@ -455,6 +478,7 @@ function UpcomingPublications({
                     )}
                   </span>
                 </span>
+                <OverdueSchedule statusKey={row.status?.key} date={row.date} time={row.time} />
                 {row.status && <StatusPill status={row.status} className="shrink-0 max-sm:hidden" />}
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               </Link>
