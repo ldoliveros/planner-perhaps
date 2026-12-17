@@ -498,8 +498,182 @@ begin
 end $$;
 reset role;
 
+-- ------------------------------------------------------------
+-- PROGRAMADO (20261214000001)
+-- ------------------------------------------------------------
+do $$
+declare
+  v_name text; v_pub uuid;
+begin
+  -- Como sistema: sin la sesión del paso anterior, crear no avisa.
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('nr.scheduled', (select id::text from public.statuses where key = 'scheduled'), true);
+  for v_name in select unnest(array['p8', 'p9']) loop
+    insert into public.publications (calendar_id, client_id, title, publication_date, publication_time, content_type_id, status_id, copy)
+    values (current_setting('nr.calendar')::uuid, current_setting('nr.client')::uuid, 'QA NR ' || v_name || ' (temporal)',
+            date '2026-12-01', time '18:00', current_setting('nr.ct')::uuid, current_setting('nr.draft')::uuid, 'texto')
+    returning id into v_pub;
+    insert into nr_pubs values (v_name, v_pub);
+    perform set_config('nr.p.' || v_name, v_pub::text, true);
+  end loop;
+end $$;
+
+-- N28 Staff programa (desde Borrador) -> clientes y resto del equipo, con la fecha vigente aunque no haya cambiado.
+select pg_temp.as_user('am');
+set local role authenticated;
+update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p8')::uuid;
+reset role;
+select pg_temp.expect('N28', 'p8', '{"cu": "scheduled", "cu2": "scheduled", "am2": "scheduled", "sa": "scheduled"}');
 do $$
 begin
-  raise notice 'notification-rules: OK (N00-N27)';
+  if exists (select 1 from public.notifications where publication_id = current_setting('nr.p.p8')::uuid
+             and details -> 'schedule' is distinct from '{"date": "2026-12-01", "time": "18:00"}'::jsonb) then
+    raise exception 'FAIL N28b: el aviso no lleva la fecha programada';
+  end if;
+end $$;
+
+-- N29 Cambiar contenido y destinos: sigue Programado y no avisa. N30 Se puede comentar y reaccionar.
+select pg_temp.clear('p8');
+select pg_temp.as_user('am');
+set local role authenticated;
+update public.publications set copy = 'otro texto', title = 'QA NR p8 bis (temporal)' where id = current_setting('nr.p.p8')::uuid;
+insert into public.publication_destinations (publication_id, client_account_id) values (current_setting('nr.p.p8')::uuid, current_setting('nr.account2')::uuid);
+reset role;
+select pg_temp.expect('N29', 'p8', '{}');
+do $$
+begin
+  if pg_temp.status_key('p8') <> 'scheduled' then raise exception 'FAIL N29b: el contenido sacó a la publicación de Programado'; end if;
+end $$;
+select pg_temp.as_user('cu2');
+set local role authenticated;
+do $$
+declare
+  v_comment public.publication_comments%rowtype;
+begin
+  v_comment := public.add_publication_comment(current_setting('nr.p.p8')::uuid, 'comentario en programada');
+  if public.set_comment_reaction(v_comment.id, '👍', true) is not true then raise exception 'FAIL N30: reacción'; end if;
+end $$;
+reset role;
+
+-- N31 Cliente Editor programa -> equipo y los demás usuarios cliente. N32 Un Lector no puede.
+select pg_temp.as_user('cu2');
+set local role authenticated;
+update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p9')::uuid;
+reset role;
+do $$
+begin
+  if pg_temp.status_key('p9') <> 'draft' then raise exception 'FAIL N32: un Lector programó una publicación'; end if;
+end $$;
+select pg_temp.as_user('cu');
+set local role authenticated;
+update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p9')::uuid;
+reset role;
+select pg_temp.expect('N31', 'p9', '{"cu2": "scheduled", "am": "scheduled", "am2": "scheduled", "sa": "scheduled"}');
+
+-- N33 Aislamiento: ni el AM de otro cliente ni el Client User de otro cliente ven, programan o comentan; y un AM al que se
+-- le quitó el cliente no recibe el aviso ni ve los anteriores.
+do $$
+declare
+  v_name text;
+  v_rows int;
+begin
+  foreach v_name in array array['amx', 'ocu'] loop
+    perform pg_temp.as_user(v_name);
+    set local role authenticated;
+    if exists (select 1 from public.publications where id = current_setting('nr.p.p8')::uuid)
+       or exists (select 1 from public.notifications where publication_id = current_setting('nr.p.p8')::uuid) then
+      raise exception 'FAIL N33: % ve una publicación o aviso de otro cliente', v_name;
+    end if;
+    update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p1')::uuid;
+    get diagnostics v_rows = row_count;
+    if v_rows <> 0 then raise exception 'FAIL N33b: % programó en otro cliente', v_name; end if;
+    reset role;
+  end loop;
+end $$;
+delete from public.user_client_assignments where user_id = current_setting('nr.u.am2')::uuid and client_id = current_setting('nr.client')::uuid;
+update public.publications set status_id = current_setting('nr.draft')::uuid where id = current_setting('nr.p.p8')::uuid;
+select pg_temp.clear('p8');
+select pg_temp.as_user('cu');
+set local role authenticated;
+update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p8')::uuid;
+reset role;
+select pg_temp.expect('N33c', 'p8', '{"cu2": "scheduled", "am": "scheduled", "sa": "scheduled"}');
+insert into public.notifications (recipient_id, client_id, publication_id, type, event_key)
+values (current_setting('nr.u.am2')::uuid, current_setting('nr.client')::uuid, current_setting('nr.p.p8')::uuid, 'scheduled', 'nr:viejo');
+select pg_temp.as_user('am2');
+set local role authenticated;
+do $$
+begin
+  if exists (select 1 from public.notifications where publication_id = current_setting('nr.p.p8')::uuid) then
+    raise exception 'FAIL N33d: el AM sin el cliente todavía ve sus avisos';
+  end if;
+end $$;
+reset role;
+insert into public.user_client_assignments (user_id, client_id) values (current_setting('nr.u.am2')::uuid, current_setting('nr.client')::uuid);
+
+-- N34 Transiciones del staff: cualquier estado -> Programado -> cualquier estado, con un evento de historial por cambio
+-- y sin invalidar aprobaciones por pasar de Aprobado a Programado.
+do $$
+declare
+  v_key text; v_id uuid; v_events int;
+begin
+  for v_key, v_id in select key, id from public.statuses where key <> 'scheduled' order by sort_order loop
+    perform set_config('request.jwt.claims', '', true);
+    update public.publications set status_id = v_id where id = current_setting('nr.p.p9')::uuid;
+    perform pg_temp.as_user('am');
+    select count(*) into v_events from public.publication_status_events where publication_id = current_setting('nr.p.p9')::uuid;
+    set local role authenticated;
+    update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p9')::uuid;
+    if not exists (select 1 from public.publications where id = current_setting('nr.p.p9')::uuid and status_id = current_setting('nr.scheduled')::uuid) then raise exception 'FAIL N34: % -> Programado', v_key; end if;
+    update public.publications set status_id = v_id where id = current_setting('nr.p.p9')::uuid;
+    if not exists (select 1 from public.publications where id = current_setting('nr.p.p9')::uuid and status_id = v_id) then raise exception 'FAIL N34b: Programado -> %', v_key; end if;
+    reset role;
+    if (select count(*) from public.publication_status_events where publication_id = current_setting('nr.p.p9')::uuid) <> v_events + 2 then
+      raise exception 'FAIL N34c: historial incompleto para %', v_key;
+    end if;
+    if exists (select 1 from public.notifications where publication_id = current_setting('nr.p.p9')::uuid and type = 'approval_invalidated') then
+      raise exception 'FAIL N34d: aviso de aprobación invalidada inesperado (%)', v_key;
+    end if;
+  end loop;
+end $$;
+
+-- N35 Programado -> Aprobado por un Client User: sigue exigiendo la aprobación con versión.
+update public.publications set status_id = current_setting('nr.scheduled')::uuid where id = current_setting('nr.p.p9')::uuid;
+select pg_temp.as_user('cu');
+set local role authenticated;
+do $$
+begin
+  begin
+    update public.publications set status_id = current_setting('nr.approved')::uuid where id = current_setting('nr.p.p9')::uuid;
+    raise exception 'FAIL N35: el cliente aprobó desde Programado sin versión';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+reset role;
+
+-- N36 Programar y cambiar la fecha en el mismo guardado: un solo aviso, con la fecha nueva.
+update public.publications set status_id = current_setting('nr.draft')::uuid where id = current_setting('nr.p.p9')::uuid;
+select pg_temp.clear('p9');
+select pg_temp.as_user('am');
+set local role authenticated;
+update public.publications set status_id = current_setting('nr.scheduled')::uuid, publication_date = date '2026-12-24', publication_time = null
+where id = current_setting('nr.p.p9')::uuid;
+reset role;
+select pg_temp.expect('N36', 'p9', '{"cu": "scheduled", "cu2": "scheduled", "am2": "scheduled", "sa": "scheduled"}');
+do $$
+begin
+  if exists (select 1 from public.notifications where publication_id = current_setting('nr.p.p9')::uuid
+             and (details -> 'schedule' ->> 'date' <> '2026-12-24' or details -> 'schedule' ->> 'time' is not null)) then
+    raise exception 'FAIL N36b: fecha del aviso';
+  end if;
+  if (select string_agg(key, ',' order by sort_order) from public.statuses) <> 'draft,in_review,approved,scheduled,published,discarded' then
+    raise exception 'FAIL N36c: orden del catálogo';
+  end if;
+end $$;
+
+do $$
+begin
+  raise notice 'notification-rules: OK (N00-N36)';
 end $$;
 rollback;

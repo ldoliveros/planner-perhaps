@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { ImageIcon } from "lucide-react";
 import { ClientBadge } from "@/components/shared/client-badge";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { useLookups } from "@/components/providers/lookups-provider";
 import type { Publication } from "@/types";
@@ -60,6 +61,7 @@ export function SearchResultList({
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
                 {status && <StatusPill status={status} size="sm" />}
+                <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} />
                 <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{date}</span>
               </span>
             </button>

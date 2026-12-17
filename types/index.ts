@@ -232,6 +232,7 @@ export type NotificationType =
   | "review_requested"
   | "approved_by_client"
   | "approved_by_agency"
+  | "scheduled"
   | "published"
   | "discarded"
   | "rescheduled"

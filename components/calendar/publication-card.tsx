@@ -6,6 +6,7 @@ import { ImageIcon, Paperclip } from "lucide-react";
 import { cn } from "cn";
 import { PublicationQuickActions } from "@/components/calendar/publication-quick-actions";
 import { PlatformIcon } from "@/components/icons/brand-icons";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { ClientBadge } from "@/components/shared/client-badge";
 import { accountLabel } from "@/lib/account-label";
@@ -102,7 +103,10 @@ export function PublicationCard({
         )}
 
         <div className="absolute inset-x-1.5 top-1.5 flex items-start justify-between gap-1">
-          {status && <StatusPill status={status} size="sm" className="shadow-sm" />}
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            {status && <StatusPill status={status} size="sm" className="shadow-sm" />}
+            <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} className="shadow-sm" />
+          </span>
           {publication.publicationTime && (
             <span className="shrink-0 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
               {formatTime(publication.publicationTime)}

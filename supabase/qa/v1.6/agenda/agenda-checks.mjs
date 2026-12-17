@@ -21,7 +21,7 @@ const SA = "sa", AM = "am", AM2 = "am2", CLIENT_USER = "cu";
 const A = "client-a", B = "client-b";
 
 /** Cliente Supabase mínimo en memoria: from().select().eq/in/is/order/single, conteo con head, auth.admin.listUsers. */
-function makeDb({ notifications, missingNotifications = false }) {
+function makeDb({ notifications, missingNotifications = false, extraPublications = [], withScheduled = true }) {
   const tables = {
     profiles: [
       { id: SA, email: "sa@x", full_name: "Super Uno", role: "super_admin", daily_agenda_enabled: true },
@@ -33,6 +33,8 @@ function makeDb({ notifications, missingNotifications = false }) {
       { id: "s-draft", key: "draft", label: "Borrador", color: "#94A3B8" },
       { id: "s-rev", key: "in_review", label: "En revisión", color: "#F59E0B" },
       { id: "s-appr", key: "approved", label: "Aprobado", color: "#8B5CF6" },
+      ...(withScheduled ? [{ id: "s-sch", key: "scheduled", label: "Programado", color: "#3B82F6" }] : []),
+      { id: "s-pub", key: "published", label: "Publicado", color: "#22C55E" },
     ],
     clients: [
       { id: A, name: "Cliente A", color: "#000000" },
@@ -41,6 +43,7 @@ function makeDb({ notifications, missingNotifications = false }) {
     user_client_assignments: [{ user_id: AM, client_id: A }],
     publications: [
       { id: "p1", client_id: B, title: "Solo B hoy", publication_time: "10:00:00", status_id: "s-rev", publication_date: today, archived_at: null },
+      ...extraPublications,
     ],
     notifications,
   };
@@ -144,6 +147,28 @@ try {
   clientRejected = true;
 }
 check("Client User nunca recibe agenda (testUserId rechazado)", clientRejected);
+
+// Programadas para hoy: sección propia, fuera del conteo de pendientes.
+const pub = (id, client_id, title, status_id, extra = {}) => ({
+  id, client_id, title, publication_time: "18:00:00", status_id, publication_date: today, archived_at: null, ...extra,
+});
+const TITLE = "Publicaciones programadas para hoy";
+const extraPublications = [
+  pub("p2", A, "Programada A", "s-sch"),
+  pub("p3", A, "Programada archivada", "s-sch", { archived_at: "2026-12-01" }),
+  pub("p4", A, "Programada otro día", "s-sch", { publication_date: "2020-01-01" }),
+  pub("p5", B, "Programada B", "s-sch"),
+  pub("p6", B, "Ya publicada B", "s-pub"),
+];
+const saS = await run(makeDb({ notifications: [], extraPublications }), SA);
+check("Programadas: no suman a pendientes (SA: 1 pendiente, 2 programadas)", saS.totalCount === 1 && saS.scheduledCount === 2 && saS.html.includes("<strong>1 contenido pendiente</strong>") && saS.text.includes("Tenés 1 contenido pendiente para hoy"), `${saS.totalCount}/${saS.scheduledCount}`);
+check("Programadas: sección propia después de las pendientes (HTML y texto)", saS.html.indexOf("Solo B hoy") < saS.html.indexOf(TITLE) && saS.html.indexOf(TITLE) < saS.html.indexOf("Programada A") && saS.text.indexOf("Solo B hoy") < saS.text.indexOf(TITLE.toUpperCase()) && saS.text.indexOf(TITLE.toUpperCase()) < saS.text.indexOf("Programada B"));
+check("Programadas: excluye archivadas, otros días y publicadas", !/archivada|otro día|Ya publicada/.test(saS.html + saS.text));
+const amS = await run(makeDb({ notifications: [], extraPublications }), AM);
+check("Solo programadas: se envía, 0 pendientes, con CTA y sin ver otros clientes (AM)", amS.result === "dry_run" && amS.totalCount === 0 && amS.scheduledCount === 1 && amS.html.includes("No tenés contenidos pendientes") && amS.html.includes("Ver agenda en Planner") && !(amS.html + amS.text).includes("Programada B"), amS.result);
+check("Sin programadas: sin sección", !sa0.html.includes(TITLE) && !sa0.text.includes(TITLE.toUpperCase()) && sa0.scheduledCount === 0);
+const saOld = await run(makeDb({ notifications: [], withScheduled: false }), SA);
+check("Base sin el estado Programado: agenda igual que antes", saOld.totalCount === 1 && saOld.html === sa0.html && saOld.text === sa0.text);
 
 for (const c of checks) console.log(`${c.ok ? "OK  " : "FAIL"} ${c.name}${c.ok ? "" : ` → ${c.detail}`}`);
 const failed = checks.filter((c) => !c.ok).length;

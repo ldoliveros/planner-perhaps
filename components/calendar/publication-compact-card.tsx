@@ -4,6 +4,7 @@ import Image from "next/image";
 import { ImageIcon } from "lucide-react";
 import { PublicationQuickActions } from "@/components/calendar/publication-quick-actions";
 import { PlatformIcon } from "@/components/icons/brand-icons";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { ClientBadge } from "@/components/shared/client-badge";
 import { useLookups } from "@/components/providers/lookups-provider";
@@ -77,6 +78,7 @@ export function PublicationCompactCard({
         <p className="line-clamp-2 text-sm leading-snug font-medium text-foreground">{publication.title}</p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {status && <StatusPill status={status} size="sm" />}
+          <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} />
           {publication.publicationTime && (
             <span className="text-xs text-muted-foreground tabular-nums">{formatTime(publication.publicationTime)}</span>
           )}

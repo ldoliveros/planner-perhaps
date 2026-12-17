@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { DayDropZone, toDateKey, usePublicationDnd } from "@/components/calendar/publication-dnd";
 import { PublicationQuickActions } from "@/components/calendar/publication-quick-actions";
 import { PlatformIcon } from "@/components/icons/brand-icons";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { ClientBadge } from "@/components/shared/client-badge";
 import { useLookups } from "@/components/providers/lookups-provider";
@@ -129,6 +130,7 @@ function MonthChip({
         {(status || uniquePlatformIds.length > 0) && (
           <span className="flex min-w-0 items-center justify-between gap-1">
             {status && <StatusPill status={status} size="xs" />}
+            <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} variant="icon" />
             {uniquePlatformIds.length > 0 && (
               <span className="ml-auto flex shrink-0 items-center gap-0.5">
                 {uniquePlatformIds.slice(0, 3).map((platformId) => {

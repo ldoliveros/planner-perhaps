@@ -7,6 +7,7 @@ import { es } from "date-fns/locale";
 import { ImageIcon } from "lucide-react";
 import { PublicationQuickActions } from "@/components/calendar/publication-quick-actions";
 import { PlatformIcon } from "@/components/icons/brand-icons";
+import { OverdueSchedule } from "@/components/shared/overdue-schedule";
 import { StatusPill } from "@/components/shared/status-pill";
 import { ClientBadge } from "@/components/shared/client-badge";
 import { useLookups } from "@/components/providers/lookups-provider";
@@ -78,8 +79,8 @@ export function AgendaListView({
   }
 
   const gridTemplateColumns = showClient
-    ? "7.5rem 3.5rem minmax(0,1fr) 11rem 5rem 6rem 7rem 2.75rem"
-    : "7.5rem 3.5rem minmax(0,1fr) 5rem 6rem 7rem 2.75rem";
+    ? "7.5rem 3.5rem minmax(0,1fr) 11rem 5rem 6rem 8rem 2.75rem"
+    : "7.5rem 3.5rem minmax(0,1fr) 5rem 6rem 8rem 2.75rem";
 
   return (
     <div className="flex-1 overflow-auto">
@@ -185,8 +186,9 @@ export function AgendaListView({
                       {contentType && <span className="truncate">{contentType.label}</span>}
                     </div>
 
-                    <div className={cn(CELL, "cursor-pointer hover:bg-muted/40", rowBorder, rowTint)} onClick={() => onOpenPublication(publication)}>
+                    <div className={cn(CELL, "cursor-pointer flex-wrap gap-1 hover:bg-muted/40", rowBorder, rowTint)} onClick={() => onOpenPublication(publication)}>
                       {status && <StatusPill status={status} size="sm" />}
+                      <OverdueSchedule statusKey={status?.key} date={publication.publicationDate} time={publication.publicationTime} />
                     </div>
 
                     <div className={cn("flex items-center justify-center px-2 py-2", rowBorder, rowTint)}>

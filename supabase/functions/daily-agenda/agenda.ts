@@ -7,6 +7,9 @@
 const TIMEZONE = "America/Argentina/Buenos_Aires";
 const STALE_PROCESSING_MINUTES = 5;
 const PENDING_STATUS_KEYS = ["draft", "in_review", "approved"];
+/** Sección aparte ("Publicaciones programadas para hoy"): no cuentan como pendientes de acción. */
+const SCHEDULED_STATUS_KEY = "scheduled";
+const SCHEDULED_SECTION_TITLE = "Publicaciones programadas para hoy";
 
 export interface AgendaOptions {
   /** Cliente Supabase con permisos de service_role (bypassea RLS) — ya construido por el caller. */
@@ -47,6 +50,9 @@ export interface AgendaRecipientResult {
   /** Notificaciones pendientes del destinatario (no leídas ni suprimidas), de clientes que hoy puede ver. */
   unreadNotifications: number;
   clients: AgendaClientGroup[];
+  /** Programadas para hoy: sección propia, fuera de totalCount. */
+  scheduledCount: number;
+  scheduledClients: AgendaClientGroup[];
   html: string;
   /** Versión de texto plano del mismo email (Resend la envía junto al HTML). */
   text: string;
@@ -122,11 +128,12 @@ function renderEmailHtml(params: {
   displayDate: string;
   totalCount: number;
   clients: AgendaClientGroup[];
+  scheduledClients: AgendaClientGroup[];
   ctaUrl: string;
   unreadNotifications: number;
   notificationsUrl: string;
 }): string {
-  const { siteUrl, fullName, displayDate, totalCount, clients, ctaUrl, unreadNotifications, notificationsUrl } = params;
+  const { siteUrl, fullName, displayDate, totalCount, clients, scheduledClients, ctaUrl, unreadNotifications, notificationsUrl } = params;
   const greetingName = fullName ? escapeHtml(fullName.split(" ")[0]) : null;
   const itemWord = totalCount === 1 ? "contenido pendiente" : "contenidos pendientes";
   const intro =
@@ -148,7 +155,7 @@ function renderEmailHtml(params: {
       : "";
   // Sin contenidos para hoy (solo el aviso de notificaciones) no hay agenda que abrir.
   const agendaCta =
-    totalCount > 0
+    totalCount > 0 || scheduledClients.length > 0
       ? `
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:32px;">
                   <tr>
@@ -159,7 +166,7 @@ function renderEmailHtml(params: {
                 </table>`
       : "";
 
-  const clientSections = clients
+  const renderGroups = (groups: AgendaClientGroup[]) => groups
     .map((group) => {
       const rows = group.publications
         .map(
@@ -188,6 +195,16 @@ function renderEmailHtml(params: {
         </tr>`;
     })
     .join("");
+  const clientSections = renderGroups(clients);
+  const scheduledSection =
+    scheduledClients.length > 0
+      ? `
+        <tr>
+          <td style="padding:36px 0 0 0;" align="left">
+            <h2 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:17px; line-height:1.3; color:#111827; font-weight:700;">${SCHEDULED_SECTION_TITLE}</h2>
+          </td>
+        </tr>${renderGroups(scheduledClients)}`
+      : "";
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -214,7 +231,7 @@ function renderEmailHtml(params: {
                 <p style="margin:0 0 ${unreadNotifications > 0 ? "16px" : "28px"} 0; font-family:Arial, Helvetica, sans-serif; font-size:14px; line-height:1.6; color:#4b5563;">${intro}</p>
 ${notificationsBlock}
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-                  ${clientSections}
+                  ${clientSections}${scheduledSection}
                 </table>
 ${agendaCta}
               </td>
@@ -246,11 +263,12 @@ function renderEmailText(params: {
   displayDate: string;
   totalCount: number;
   clients: AgendaClientGroup[];
+  scheduledClients: AgendaClientGroup[];
   ctaUrl: string;
   unreadNotifications: number;
   notificationsUrl: string;
 }): string {
-  const { fullName, displayDate, totalCount, clients, ctaUrl, unreadNotifications, notificationsUrl } = params;
+  const { fullName, displayDate, totalCount, clients, scheduledClients, ctaUrl, unreadNotifications, notificationsUrl } = params;
   const lines: string[] = ["Tu agenda de hoy", "", fullName ? `Hola ${fullName.split(" ")[0]},` : "Hola,"];
   lines.push(
     totalCount > 0
@@ -260,11 +278,18 @@ function renderEmailText(params: {
   if (unreadNotifications > 0) {
     lines.push("", notificationsSentence(unreadNotifications), `Ver notificaciones en Planner: ${notificationsUrl}`);
   }
-  for (const group of clients) {
-    lines.push("", group.clientName);
-    for (const p of group.publications) lines.push(`- ${formatTime(p.time)} · ${p.title} (${p.statusLabel})`);
+  const pushGroups = (groups: AgendaClientGroup[]) => {
+    for (const group of groups) {
+      lines.push("", group.clientName);
+      for (const p of group.publications) lines.push(`- ${formatTime(p.time)} · ${p.title} (${p.statusLabel})`);
+    }
+  };
+  pushGroups(clients);
+  if (scheduledClients.length > 0) {
+    lines.push("", SCHEDULED_SECTION_TITLE.toUpperCase());
+    pushGroups(scheduledClients);
   }
-  if (totalCount > 0) lines.push("", `Ver agenda en Planner: ${ctaUrl}`);
+  if (totalCount > 0 || scheduledClients.length > 0) lines.push("", `Ver agenda en Planner: ${ctaUrl}`);
   lines.push("", "--", "Planner");
   return lines.join("\n");
 }
@@ -430,13 +455,14 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
     return authUser ? isConfirmedActiveAuthUser(authUser) : false;
   });
 
-  // 2) Catálogo de estados "pendientes" (id -> label/color) — una sola vez para toda la corrida.
+  // 2) Catálogo de estados "pendientes" + Programado (id -> label/color; una base sin Programado no lo devuelve) — una sola vez para toda la corrida.
   const { data: statuses, error: statusesErr } = await supabase
     .from("statuses")
     .select("id, key, label, color")
-    .in("key", PENDING_STATUS_KEYS);
+    .in("key", [...PENDING_STATUS_KEYS, SCHEDULED_STATUS_KEY]);
   if (statusesErr) throw statusesErr;
-  const pendingStatusIds = (statuses ?? []).map((s: any) => s.id);
+  const agendaStatusIds = (statuses ?? []).map((s: any) => s.id);
+  const scheduledStatusId: string | undefined = (statuses ?? []).find((s: { key: string }) => s.key === SCHEDULED_STATUS_KEY)?.id;
   const statusById = new Map((statuses ?? []).map((s: any) => [s.id, s]));
 
   // 3) Todos los clientes + todas las asignaciones de una sola vez (evita N+1 por destinatario).
@@ -472,12 +498,12 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
         .select("id, client_id, title, publication_time, status_id")
         .eq("publication_date", today)
         .in("client_id", clientIds)
-        .in("status_id", pendingStatusIds);
+        .in("status_id", agendaStatusIds);
       if (excludeArchived) query = query.is("archived_at", null);
       return query.order("publication_time", { ascending: true, nullsFirst: true });
     };
     let pubs: { id: string; client_id: string; title: string; publication_time: string | null; status_id: string }[] = [];
-    if (clientIds.length > 0 && pendingStatusIds.length > 0) {
+    if (clientIds.length > 0 && agendaStatusIds.length > 0) {
       let { data, error: pubsErr } = await queryPubs(true);
       if (pubsErr && (pubsErr as { code?: string }).code === "42703") ({ data, error: pubsErr } = await queryPubs(false));
       if (pubsErr) throw pubsErr;
@@ -489,32 +515,40 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
       continue;
     }
 
-    const groups = new Map<string, AgendaClientGroup>();
-    for (const p of pubs) {
-      const status = statusById.get(p.status_id);
-      const group = groups.get(p.client_id) ?? {
-        clientId: p.client_id,
-        clientName: clientNameById.get(p.client_id) ?? "Cliente",
-        clientColor: clientColorById.get(p.client_id) ?? null,
-        publications: [],
-      };
-      group.publications.push({
-        id: p.id,
-        time: p.publication_time,
-        title: p.title,
-        statusLabel: status?.label ?? "—",
-        statusColor: status?.color ?? "#94A3B8",
-      });
-      groups.set(p.client_id, group);
-    }
-    const clientGroups = Array.from(groups.values()).sort((a, b) => a.clientName.localeCompare(b.clientName));
+    const groupByClient = (items: typeof pubs): AgendaClientGroup[] => {
+      const groups = new Map<string, AgendaClientGroup>();
+      for (const p of items) {
+        const status = statusById.get(p.status_id);
+        const group = groups.get(p.client_id) ?? {
+          clientId: p.client_id,
+          clientName: clientNameById.get(p.client_id) ?? "Cliente",
+          clientColor: clientColorById.get(p.client_id) ?? null,
+          publications: [],
+        };
+        group.publications.push({
+          id: p.id,
+          time: p.publication_time,
+          title: p.title,
+          statusLabel: status?.label ?? "—",
+          statusColor: status?.color ?? "#94A3B8",
+        });
+        groups.set(p.client_id, group);
+      }
+      return Array.from(groups.values()).sort((a, b) => a.clientName.localeCompare(b.clientName));
+    };
+    const isScheduled = (p: (typeof pubs)[number]) => scheduledStatusId !== undefined && p.status_id === scheduledStatusId;
+    const pendingPubs = pubs.filter((p) => !isScheduled(p));
+    const scheduledPubs = pubs.filter(isScheduled);
+    const clientGroups = groupByClient(pendingPubs);
+    const scheduledClients = groupByClient(scheduledPubs);
 
     const subject = "Tu agenda de hoy · Planner";
     const emailParams = {
       fullName: profile.full_name,
       displayDate,
-      totalCount: pubs.length,
+      totalCount: pendingPubs.length,
       clients: clientGroups,
+      scheduledClients,
       ctaUrl,
       unreadNotifications,
       notificationsUrl,
@@ -528,8 +562,10 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
         email: profile.email,
         fullName: profile.full_name,
         role: profile.role,
-        totalCount: pubs.length,
+        totalCount: pendingPubs.length,
         clients: clientGroups,
+        scheduledCount: scheduledPubs.length,
+        scheduledClients,
         unreadNotifications,
         html,
         text,
@@ -546,8 +582,10 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
         email: profile.email,
         fullName: profile.full_name,
         role: profile.role,
-        totalCount: pubs.length,
+        totalCount: pendingPubs.length,
         clients: clientGroups,
+        scheduledCount: scheduledPubs.length,
+        scheduledClients,
         unreadNotifications,
         html,
         text,
@@ -567,8 +605,10 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
         email: profile.email,
         fullName: profile.full_name,
         role: profile.role,
-        totalCount: pubs.length,
+        totalCount: pendingPubs.length,
         clients: clientGroups,
+        scheduledCount: scheduledPubs.length,
+        scheduledClients,
         unreadNotifications,
         html,
         text,
@@ -584,8 +624,10 @@ export async function runDailyAgenda(options: AgendaOptions): Promise<AgendaRunR
         email: profile.email,
         fullName: profile.full_name,
         role: profile.role,
-        totalCount: pubs.length,
+        totalCount: pendingPubs.length,
         clients: clientGroups,
+        scheduledCount: scheduledPubs.length,
+        scheduledClients,
         unreadNotifications,
         html,
         text,
@@ -611,6 +653,8 @@ function emptyResult(
     totalCount: 0,
     unreadNotifications: 0,
     clients: [],
+    scheduledCount: 0,
+    scheduledClients: [],
     html: "",
     text: "",
     subject: "",

@@ -40,6 +40,8 @@ export function describeNotification(
     case "approved_by_client":
     case "approved_by_agency":
       return `${actor} aprobó ${title}${scheduleSuffix}`;
+    case "scheduled":
+      return `${actor} programó ${title}${when ? ` para el ${when}` : ""}`;
     case "published":
       return `${actor} marcó ${title} como publicada${scheduleSuffix}`;
     case "discarded":
